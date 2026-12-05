@@ -87,6 +87,35 @@ async function sendEmail(email: Email) {
   }
 }
 
+async function sendToCrm(lead: Lead) {
+  const url = process.env.CRM_FORM_URL;
+  const key = process.env.CRM_FORM_KEY;
+  if (!url || !key) return false;
+
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-form-key": key },
+      body: JSON.stringify({
+        name: lead.name,
+        email: lead.email,
+        phone: lead.phone,
+        message: lead.message,
+        subject: lead.subject,
+        form: lead.source,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      console.error("[crm] lead not saved", res.status, await res.text());
+    }
+    return res.ok;
+  } catch (error) {
+    console.error("[crm] lead not saved", error);
+    return false;
+  }
+}
+
 export async function submitLead(
   _prev: FormState,
   formData: FormData,
@@ -123,11 +152,15 @@ export async function submitLead(
 
   const lead: Lead = { name, email, phone, subject, message, source };
 
-  const ok = await sendEmail({
-    to: teamInbox(),
-    replyTo: email,
-    ...leadNotificationEmail(lead),
-  });
+  const [emailed, saved] = await Promise.all([
+    sendEmail({
+      to: teamInbox(),
+      replyTo: email,
+      ...leadNotificationEmail(lead),
+    }),
+    sendToCrm(lead),
+  ]);
+  const ok = emailed || saved;
 
   if (ok) {
     await sendEmail({
